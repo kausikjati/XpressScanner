@@ -53,7 +53,11 @@ public class OfflineCsvStore {
         csvFiles.sort((left, right) -> Long.compare(right.lastModifiedMillis, left.lastModifiedMillis));
         return csvFiles;
     }
-
+    public void deleteCsv(CsvFile csvFile) {
+        if (csvFile != null && csvFile.file != null && csvFile.file.exists()) {
+            csvFile.file.delete();
+        }
+    }
     public synchronized void copyTo(CsvFile csvFile, OutputStream outputStream) throws IOException {
         try (FileInputStream inputStream = new FileInputStream(csvFile.file)) {
             byte[] buffer = new byte[8192];

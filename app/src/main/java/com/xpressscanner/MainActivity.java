@@ -1,5 +1,7 @@
 package com.xpressscanner;
 
+import android.util.Size;
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
@@ -133,13 +135,51 @@ public class MainActivity extends ComponentActivity {
         prefs = getSharedPreferences("XpressPrefs", MODE_PRIVATE);
         viewModel = new ViewModelProvider(this).get(ScannerViewModel.class);
         historyRepository = new ScanHistoryRepository(prefs);
-        scanner = BarcodeScanning.getClient();
         bluetoothAdapter = BluetoothAdapter.getDefaultAdapter();
         toneGenerator = new ToneGenerator(AudioManager.STREAM_MUSIC, 100);
+
+        // OPTIMIZATION 1: Restrict ML Kit Formats to prevent misreads and hallucinated characters.
+        BarcodeScannerOptions options = new BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(
+                        Barcode.FORMAT_CODE_128,
+                        Barcode.FORMAT_CODE_39,
+                        Barcode.FORMAT_CODE_93,
+                        Barcode.FORMAT_EAN_13,
+                        Barcode.FORMAT_EAN_8,
+                        Barcode.FORMAT_UPC_A,
+                        Barcode.FORMAT_UPC_E,
+                        Barcode.FORMAT_QR_CODE
+                )
+                .build();
+        scanner = BarcodeScanning.getClient(options);
 
         buildLayout();
         requestNeededPermissions();
         resetScreenTimeout();
+    }
+
+    private void startCamera() {
+        ListenableFuture<ProcessCameraProvider> cameraProviderFuture = ProcessCameraProvider.getInstance(this);
+        cameraProviderFuture.addListener(() -> {
+            try {
+                ProcessCameraProvider provider = cameraProviderFuture.get();
+                androidx.camera.core.Preview preview = new androidx.camera.core.Preview.Builder().build();
+                preview.setSurfaceProvider(previewView.getSurfaceProvider());
+
+                // OPTIMIZATION 2: Force 720p HD analysis so dense/small barcodes remain crisp.
+                ImageAnalysis analysis = new ImageAnalysis.Builder()
+                        .setTargetResolution(new Size(1280, 720))
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build();
+
+                analysis.setAnalyzer(cameraExecutor, this::analyzeImage);
+                provider.unbindAll();
+
+                camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis);
+            } catch (Exception ex) {
+                updateStatusUI("Camera Init Failed", "btnDisconnect");
+            }
+        }, ContextCompat.getMainExecutor(this));
     }
 
     @Override
@@ -555,6 +595,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     // --- BULK AUTO SENDER SYSTEM ---
+// --- BULK AUTO SENDER SYSTEM ---
     private void showBulkSendDialog() {
         LinearLayout dialogLayout = new LinearLayout(this);
         dialogLayout.setOrientation(LinearLayout.VERTICAL);
@@ -578,7 +619,7 @@ public class MainActivity extends ComponentActivity {
 
         ImageButton closeBtn = new ImageButton(this);
         closeBtn.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
-        closeBtn.setBackground(createCardDrawable(color("cardStroke"), 0, 20)); // Circular subtle background
+        closeBtn.setBackground(createCardDrawable(color("cardStroke"), 0, 20));
         closeBtn.setColorFilter(Color.WHITE);
         closeBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         closeBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -610,13 +651,12 @@ public class MainActivity extends ComponentActivity {
         LinearLayout.LayoutParams controlParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         controlRow.setLayoutParams(controlParams);
 
-        // Left Side: Switch (Switch first, then label)
+        // Left Side: Switch
         LinearLayout switchContainer = new LinearLayout(this);
         switchContainer.setOrientation(LinearLayout.HORIZONTAL);
         switchContainer.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
 
         Switch repeatSwitch = new Switch(this);
-        // "On/Off" text removed completely
         switchContainer.addView(repeatSwitch);
 
         TextView repeatLabel = new TextView(this);
@@ -624,7 +664,7 @@ public class MainActivity extends ComponentActivity {
         repeatLabel.setTextColor(color("textMain"));
         repeatLabel.setTextSize(14);
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        labelParams.setMargins(dp(8), 0, 0, 0); // Spacing between switch and text
+        labelParams.setMargins(dp(8), 0, 0, 0);
         switchContainer.addView(repeatLabel, labelParams);
 
         controlRow.addView(switchContainer, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -634,7 +674,7 @@ public class MainActivity extends ComponentActivity {
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
 
-        // Stop Button (Square Icon)
+        // Stop Button
         ImageButton stopBtn = new ImageButton(this);
         GradientDrawable stopSquare = new GradientDrawable();
         stopSquare.setShape(GradientDrawable.RECTANGLE);
@@ -643,18 +683,18 @@ public class MainActivity extends ComponentActivity {
         stopSquare.setCornerRadius(dp(3));
         stopBtn.setImageDrawable(stopSquare);
         stopBtn.setScaleType(ImageView.ScaleType.CENTER);
-        stopBtn.setBackground(createCardDrawable(color("btnDisconnect"), 0, 24)); // Round button
+        stopBtn.setBackground(createCardDrawable(color("btnDisconnect"), 0, 24));
         LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(dp(48), dp(48));
         stopParams.setMargins(0, 0, dp(12), 0);
         btnRow.addView(stopBtn, stopParams);
 
-        // Send Button (Send Icon)
+        // Send Button
         ImageButton sendBtn = new ImageButton(this);
         sendBtn.setImageResource(R.drawable.ic_send);
         sendBtn.setColorFilter(Color.WHITE);
         sendBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         sendBtn.setPadding(dp(12), dp(12), dp(12), dp(12));
-        sendBtn.setBackground(createCardDrawable(color("btnConnect"), 0, 24)); // Round button
+        sendBtn.setBackground(createCardDrawable(color("btnConnect"), 0, 24));
         LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(dp(48), dp(48));
         btnRow.addView(sendBtn, sendParams);
 
@@ -666,6 +706,9 @@ public class MainActivity extends ComponentActivity {
                 .show();
 
         dialog.getWindow().setBackgroundDrawable(createCardDrawable(color("card"), color("cardStroke"), 12));
+
+        // --- CAMERA PAUSE LOGIC ---
+        pauseCamera();
 
         closeBtn.setOnClickListener(v -> dialog.dismiss());
 
@@ -799,16 +842,35 @@ public class MainActivity extends ComponentActivity {
             });
         });
 
+        // --- CAMERA RESUME LOGIC ---
         dialog.setOnDismissListener(d -> {
             isBulkSending[0] = false;
             resetScreenTimeout();
+            resumeCamera();
         });
     }
 
-    // --- SCAN HISTORY SYSTEM ---
+    private void pauseCamera() {
+        ListenableFuture<ProcessCameraProvider> cameraProviderFuture = ProcessCameraProvider.getInstance(this);
+        cameraProviderFuture.addListener(() -> {
+            try {
+                ProcessCameraProvider provider = cameraProviderFuture.get();
+                // Unbinding all use cases shuts off the physical camera sensor to save battery
+                provider.unbindAll();
+            } catch (Exception ignored) {}
+        }, ContextCompat.getMainExecutor(this));
+    }
+
+    private void resumeCamera() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            // Re-binds the preview and analysis to turn the camera back on
+            startCamera();
+        }
+    }
 
 // --- SCAN HISTORY SYSTEM ---
 
+    // --- SCAN HISTORY SYSTEM ---
     private void showHistoryDialog() {
         List<ScanHistoryRepository.ScanHistoryItem> historyItems = historyRepository.getRecentHistory();
 
@@ -817,7 +879,7 @@ public class MainActivity extends ComponentActivity {
         dialogLayout.setPadding(dp(16), dp(16), dp(16), dp(16));
         dialogLayout.setBackgroundColor(color("bg"));
 
-        // Custom Header with Redesigned Close Button (matches Bulk Auto-Sender)
+        // Custom Header with Redesigned Close Button
         LinearLayout headerRow = new LinearLayout(this);
         headerRow.setOrientation(LinearLayout.HORIZONTAL);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -834,7 +896,7 @@ public class MainActivity extends ComponentActivity {
 
         ImageButton closeBtn = new ImageButton(this);
         closeBtn.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
-        closeBtn.setBackground(createCardDrawable(color("cardStroke"), 0, 20)); // Circular subtle background
+        closeBtn.setBackground(createCardDrawable(color("cardStroke"), 0, 20));
         closeBtn.setColorFilter(Color.WHITE);
         closeBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         closeBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -842,7 +904,6 @@ public class MainActivity extends ComponentActivity {
 
         dialogLayout.addView(headerRow);
 
-        // History List View (with layout weight to pin bottom button)
         ScrollView scrollView = new ScrollView(this);
         LinearLayout listLayout = new LinearLayout(this);
         listLayout.setOrientation(LinearLayout.VERTICAL);
@@ -874,11 +935,9 @@ public class MainActivity extends ComponentActivity {
 
         scrollView.addView(listLayout);
 
-        // Add scrollview with weight 1f so it expands, keeping bottom button visible
         LinearLayout.LayoutParams scrlLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         dialogLayout.addView(scrollView, scrlLp);
 
-        // Add "Clear All" button at the bottom of the dialog
         Button clearAllBtn = null;
         if (!historyItems.isEmpty()) {
             clearAllBtn = new Button(this);
@@ -896,6 +955,10 @@ public class MainActivity extends ComponentActivity {
                 .show();
 
         dialog.getWindow().setBackgroundDrawable(createCardDrawable(color("card"), color("cardStroke"), 12));
+
+        // --- CAMERA PAUSE & RESUME LOGIC ---
+        pauseCamera();
+        dialog.setOnDismissListener(d -> resumeCamera());
 
         closeBtn.setOnClickListener(v -> dialog.dismiss());
 
@@ -1352,28 +1415,6 @@ public class MainActivity extends ComponentActivity {
 
         scrollView.addView(listLayout);
         dialogLayout.addView(scrollView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-    }
-
-
-
-    private void startCamera() {
-        ListenableFuture<ProcessCameraProvider> cameraProviderFuture = ProcessCameraProvider.getInstance(this);
-        cameraProviderFuture.addListener(() -> {
-            try {
-                ProcessCameraProvider provider = cameraProviderFuture.get();
-                androidx.camera.core.Preview preview = new androidx.camera.core.Preview.Builder().build();
-                preview.setSurfaceProvider(previewView.getSurfaceProvider());
-                ImageAnalysis analysis = new ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build();
-                analysis.setAnalyzer(cameraExecutor, this::analyzeImage);
-                provider.unbindAll();
-
-                camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis);
-            } catch (ExecutionException | InterruptedException | RuntimeException ex) {
-                updateStatusUI("Camera Init Failed", "btnDisconnect");
-            }
-        }, ContextCompat.getMainExecutor(this));
     }
 
     @ExperimentalGetImage

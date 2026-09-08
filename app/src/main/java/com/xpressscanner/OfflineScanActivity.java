@@ -1,5 +1,7 @@
 package com.xpressscanner;
 
+import android.util.Size;
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
@@ -14,6 +16,8 @@ import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -89,6 +93,7 @@ public class OfflineScanActivity extends ComponentActivity {
     private boolean isCameraTouched = false;
     private boolean scanningEnabled = false;
 
+    private ToneGenerator toneGenerator;
     private String lastScan = "";
     private long lastScanAt = 0L;
     private OfflineCsvStore.CsvFile csvFileToSave;
@@ -97,7 +102,22 @@ public class OfflineScanActivity extends ComponentActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         csvStore = new OfflineCsvStore(this);
-        scanner = BarcodeScanning.getClient();
+        toneGenerator = new ToneGenerator(AudioManager.STREAM_MUSIC, 100);
+
+        // OPTIMIZATION 1: Restrict ML Kit Formats.
+        BarcodeScannerOptions options = new BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(
+                        Barcode.FORMAT_CODE_128,
+                        Barcode.FORMAT_CODE_39,
+                        Barcode.FORMAT_CODE_93,
+                        Barcode.FORMAT_EAN_13,
+                        Barcode.FORMAT_EAN_8,
+                        Barcode.FORMAT_UPC_A,
+                        Barcode.FORMAT_UPC_E,
+                        Barcode.FORMAT_QR_CODE
+                )
+                .build();
+        scanner = BarcodeScanning.getClient(options);
 
         buildLayout();
 
@@ -106,6 +126,29 @@ public class OfflineScanActivity extends ComponentActivity {
         } else {
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
         }
+    }
+
+    private void startCamera() {
+        ListenableFuture<ProcessCameraProvider> providerFuture = ProcessCameraProvider.getInstance(this);
+        providerFuture.addListener(() -> {
+            try {
+                ProcessCameraProvider provider = providerFuture.get();
+                androidx.camera.core.Preview preview = new androidx.camera.core.Preview.Builder().build();
+                preview.setSurfaceProvider(previewView.getSurfaceProvider());
+
+                // OPTIMIZATION 2: Force 720p HD analysis.
+                ImageAnalysis analysis = new ImageAnalysis.Builder()
+                        .setTargetResolution(new Size(1280, 720))
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build();
+
+                analysis.setAnalyzer(cameraExecutor, this::analyzeImage);
+                provider.unbindAll();
+                camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis);
+            } catch (Exception e) {
+                updateStatusUI("Camera init failed.", "btnDisconnect");
+            }
+        }, ContextCompat.getMainExecutor(this));
     }
 
     private TextView sectionLabel(String text) {
@@ -492,6 +535,7 @@ public class OfflineScanActivity extends ComponentActivity {
         name.setTypeface(android.graphics.Typeface.MONOSPACE);
         row.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Save Button
         ImageButton saveBtn = new ImageButton(this);
         saveBtn.setImageResource(android.R.drawable.ic_menu_save);
         saveBtn.setColorFilter(Color.WHITE);
@@ -503,6 +547,7 @@ public class OfflineScanActivity extends ComponentActivity {
         saveParams.setMargins(dp(8), 0, 0, 0);
         row.addView(saveBtn, saveParams);
 
+        // Share Button
         ImageButton shareBtn = new ImageButton(this);
         shareBtn.setImageResource(android.R.drawable.ic_menu_share);
         shareBtn.setColorFilter(Color.WHITE);
@@ -514,12 +559,53 @@ public class OfflineScanActivity extends ComponentActivity {
         shareParams.setMargins(dp(8), 0, 0, 0);
         row.addView(shareBtn, shareParams);
 
+        // Delete Button
+        ImageButton deleteBtn = new ImageButton(this);
+        deleteBtn.setImageResource(android.R.drawable.ic_menu_delete);
+        deleteBtn.setColorFilter(Color.WHITE);
+        deleteBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        deleteBtn.setBackground(createCardDrawable(MainActivity.color("btnDisconnect"), 0, 24)); // Red color mapping
+        deleteBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        deleteBtn.setOnClickListener(v -> deleteCsvPrompt(file));
+        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(dp(44), dp(44));
+        deleteParams.setMargins(dp(8), 0, 0, 0);
+        row.addView(deleteBtn, deleteParams);
+
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.setMargins(0, 0, 0, dp(8));
         row.setLayoutParams(params);
         return row;
     }
 
+    private void deleteCsvPrompt(OfflineCsvStore.CsvFile file) {
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Delete CSV")
+                .setMessage("Are you sure you want to permanently delete\n\n" + file.name + "?")
+                .setPositiveButton("Delete", (d, which) -> {
+                    try {
+                        csvStore.deleteCsv(file);
+                        toast("Deleted " + file.name);
+
+                        // Close the current dialog and reopen it to refresh the list
+                        d.dismiss();
+                        finish();
+                        startActivity(getIntent());
+
+                    } catch (Exception e) {
+                        toast("Failed to delete file.");
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+
+        // Apply dark theme styling to the dialog box
+        dialog.getWindow().setBackgroundDrawable(createCardDrawable(MainActivity.color("card"), MainActivity.color("cardStroke"), 12));
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(MainActivity.color("accentRed"));
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(MainActivity.color("textSub"));
+    }
+    private void toast(String message) {
+        runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_SHORT).show());
+    }
     @ExperimentalGetImage
     private void analyzeImage(ImageProxy imageProxy) {
         if (imageProxy.getImage() == null) {
@@ -554,6 +640,9 @@ public class OfflineScanActivity extends ComponentActivity {
         if (value.equals(lastScan) && now - lastScanAt < DUPLICATE_SCAN_WINDOW_MS) return;
         lastScan = value;
         lastScanAt = now;
+
+        // Play the success beep sound
+        triggerSuccessBeep();
 
         OfflineCsvStore.ScanRow row = new OfflineCsvStore.ScanRow(value, now);
         pendingRows.add(row);
@@ -610,23 +699,6 @@ public class OfflineScanActivity extends ComponentActivity {
         csvFileToSave = null;
     }
 
-    private void startCamera() {
-        ListenableFuture<ProcessCameraProvider> providerFuture = ProcessCameraProvider.getInstance(this);
-        providerFuture.addListener(() -> {
-            try {
-                ProcessCameraProvider provider = providerFuture.get();
-                androidx.camera.core.Preview preview = new androidx.camera.core.Preview.Builder().build();
-                preview.setSurfaceProvider(previewView.getSurfaceProvider());
-                ImageAnalysis analysis = new ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
-                analysis.setAnalyzer(cameraExecutor, this::analyzeImage);
-                provider.unbindAll();
-                camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis);
-            } catch (Exception e) {
-                updateStatusUI("Camera init failed.", "btnDisconnect");
-            }
-        }, ContextCompat.getMainExecutor(this));
-    }
-
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -653,6 +725,7 @@ public class OfflineScanActivity extends ComponentActivity {
     protected void onDestroy() {
         super.onDestroy();
         scanner.close();
+        if (toneGenerator != null) toneGenerator.release();
         cameraExecutor.shutdown();
     }
 
@@ -742,5 +815,12 @@ public class OfflineScanActivity extends ComponentActivity {
                 canvas.drawRoundRect(calculatedRect, 16f, 16f, boxPaint);
             }
         }
+    }
+    private void triggerSuccessBeep() {
+        try { if (toneGenerator != null) toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP, 150); } catch (Exception ignored) {}
+    }
+
+    private void triggerConnectBeep() {
+        try { if (toneGenerator != null) toneGenerator.startTone(ToneGenerator.TONE_PROP_PROMPT, 200); } catch (Exception ignored) {}
     }
 }
