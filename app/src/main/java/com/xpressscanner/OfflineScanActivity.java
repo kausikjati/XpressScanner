@@ -1,27 +1,18 @@
 package com.xpressscanner;
 
-import android.util.Size;
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
-import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffXfermode;
-import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -34,12 +25,6 @@ import android.widget.Toast;
 
 import androidx.activity.ComponentActivity;
 import androidx.annotation.NonNull;
-import androidx.camera.core.Camera;
-import androidx.camera.core.CameraSelector;
-import androidx.camera.core.ExperimentalGetImage;
-import androidx.camera.core.ImageAnalysis;
-import androidx.camera.core.ImageProxy;
-import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -47,12 +32,8 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
-import com.google.common.util.concurrent.ListenableFuture;
-import com.google.mlkit.vision.barcode.BarcodeScanner;
-import com.google.mlkit.vision.barcode.BarcodeScanning;
-import com.google.mlkit.vision.barcode.common.Barcode;
-import com.google.mlkit.vision.common.InputImage;
 import com.xpressscanner.logic.OfflineCsvStore;
+import com.xpressscanner.ui.BarcodeOverlayView;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -61,23 +42,18 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public class OfflineScanActivity extends ComponentActivity {
     private static final int CAMERA_PERMISSION_REQUEST = 201;
     private static final int CREATE_CSV_FILE_REQUEST = 202;
     private static final long DUPLICATE_SCAN_WINDOW_MS = 1800;
 
-    private final ExecutorService cameraExecutor = Executors.newSingleThreadExecutor();
     private final ArrayList<OfflineCsvStore.ScanRow> pendingRows = new ArrayList<>();
     private final SimpleDateFormat displayFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
 
     private OfflineCsvStore csvStore;
-    private Camera camera;
-    private BarcodeScanner scanner;
-    private PreviewView previewView;
-    private BarcodeOverlayView overlayView;
+    private ScannerCamera camera;
+
     private LinearLayout pendingList;
 
     // UI Styling Elements
@@ -88,10 +64,7 @@ public class OfflineScanActivity extends ComponentActivity {
     private Button endButton;
 
     // Scanning Features
-    private boolean isFlashOn = false;
     private boolean isAutoScanMode = true;
-    private boolean isCameraTouched = false;
-    private boolean scanningEnabled = false;
 
     private ToneGenerator toneGenerator;
     private String lastScan = "";
@@ -104,51 +77,11 @@ public class OfflineScanActivity extends ComponentActivity {
         csvStore = new OfflineCsvStore(this);
         toneGenerator = new ToneGenerator(AudioManager.STREAM_MUSIC, 100);
 
-        // OPTIMIZATION 1: Restrict ML Kit Formats.
-        BarcodeScannerOptions options = new BarcodeScannerOptions.Builder()
-                .setBarcodeFormats(
-                        Barcode.FORMAT_CODE_128,
-                        Barcode.FORMAT_CODE_39,
-                        Barcode.FORMAT_CODE_93,
-                        Barcode.FORMAT_EAN_13,
-                        Barcode.FORMAT_EAN_8,
-                        Barcode.FORMAT_UPC_A,
-                        Barcode.FORMAT_UPC_E,
-                        Barcode.FORMAT_QR_CODE
-                )
-                .build();
-        scanner = BarcodeScanning.getClient(options);
-
         buildLayout();
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            startCamera();
-        } else {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
         }
-    }
-
-    private void startCamera() {
-        ListenableFuture<ProcessCameraProvider> providerFuture = ProcessCameraProvider.getInstance(this);
-        providerFuture.addListener(() -> {
-            try {
-                ProcessCameraProvider provider = providerFuture.get();
-                androidx.camera.core.Preview preview = new androidx.camera.core.Preview.Builder().build();
-                preview.setSurfaceProvider(previewView.getSurfaceProvider());
-
-                // OPTIMIZATION 2: Force 720p HD analysis.
-                ImageAnalysis analysis = new ImageAnalysis.Builder()
-                        .setTargetResolution(new Size(1280, 720))
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build();
-
-                analysis.setAnalyzer(cameraExecutor, this::analyzeImage);
-                provider.unbindAll();
-                camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis);
-            } catch (Exception e) {
-                updateStatusUI("Camera init failed.", "btnDisconnect");
-            }
-        }, ContextCompat.getMainExecutor(this));
     }
 
     private TextView sectionLabel(String text) {
@@ -318,29 +251,18 @@ public class OfflineScanActivity extends ComponentActivity {
         cameraContainer.setClipToOutline(true);
         cameraContainer.setElevation(dp(2));
 
-        previewView = new PreviewView(this);
+        PreviewView previewView = new PreviewView(this);
         previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER);
-
-        // Touch Listener for Tap-to-Scan Feature
-        previewView.setOnTouchListener((v, event) -> {
-            switch (event.getAction()) {
-                case MotionEvent.ACTION_DOWN:
-                    isCameraTouched = true;
-                    return true;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    isCameraTouched = false;
-                    return true;
-            }
-            return false;
-        });
 
         cameraContainer.addView(previewView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        overlayView = new BarcodeOverlayView(this);
+        BarcodeOverlayView overlayView = new BarcodeOverlayView(this);
         cameraContainer.addView(overlayView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Scan Mode Toggle Button (Bottom-Left)
+        camera = new ScannerCamera(this, previewView, overlayView, this::collectScan,
+                () -> updateStatusUI("Camera init failed.", "btnDisconnect"));
+        camera.setEnabled(false);
+
         ImageButton modeButton = new ImageButton(this);
         modeButton.setImageResource(android.R.drawable.ic_media_play); // Play = Auto
         modeButton.setColorFilter(Color.WHITE);
@@ -353,6 +275,7 @@ public class OfflineScanActivity extends ComponentActivity {
         modeButton.setLayoutParams(modeParams);
         modeButton.setOnClickListener(v -> {
             isAutoScanMode = !isAutoScanMode;
+            camera.setAutoScan(isAutoScanMode);
             modeButton.setImageResource(isAutoScanMode ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause); // Pause = Hold
             modeButton.setBackground(createCardDrawable(MainActivity.color(isAutoScanMode ? "overlay" : "overlayActive"), 0, 24));
         });
@@ -369,13 +292,11 @@ public class OfflineScanActivity extends ComponentActivity {
         flashParams.setMargins(0, 0, dp(14), dp(14));
         flashButton.setLayoutParams(flashParams);
         flashButton.setOnClickListener(v -> {
-            if (camera != null && camera.getCameraInfo().hasFlashUnit()) {
-                isFlashOn = !isFlashOn;
-                camera.getCameraControl().enableTorch(isFlashOn);
-                flashButton.setImageResource(isFlashOn ? R.drawable.ic_flash : R.drawable.ic_flash_off);
-                flashButton.setBackground(createCardDrawable(MainActivity.color(isFlashOn ? "overlayActive" : "overlay"), 0, 24));
-
-            }
+            if (!camera.toggleTorch()) toast("Flash not supported.");
+        });
+        camera.observeTorch(on -> {
+            flashButton.setImageResource(on ? R.drawable.ic_flash : R.drawable.ic_flash_off);
+            flashButton.setBackground(createCardDrawable(MainActivity.color(on ? "overlayActive" : "overlay"), 0, 24));
         });
         cameraContainer.addView(flashButton);
 
@@ -414,7 +335,7 @@ public class OfflineScanActivity extends ComponentActivity {
     private void startOfflineSession() {
         pendingRows.clear();
         pendingList.removeAllViews();
-        scanningEnabled = true;
+        camera.setEnabled(true);
         lastScan = "";
         lastScanAt = 0L;
         startButton.setEnabled(false);
@@ -425,7 +346,7 @@ public class OfflineScanActivity extends ComponentActivity {
     }
 
     private void endOfflineSession() {
-        scanningEnabled = false;
+        camera.setEnabled(false);
         startButton.setEnabled(true);
         startButton.setAlpha(1.0f);
         endButton.setEnabled(false);
@@ -519,6 +440,8 @@ public class OfflineScanActivity extends ComponentActivity {
 
         dialog.getWindow().setBackgroundDrawable(createCardDrawable(MainActivity.color("card"), MainActivity.color("cardStroke"), 12));
 
+        camera.setDialogOpen(true);
+        dialog.setOnDismissListener(d -> camera.setDialogOpen(false));
         closeBtn.setOnClickListener(v -> dialog.dismiss());
     }
 
@@ -606,37 +529,9 @@ public class OfflineScanActivity extends ComponentActivity {
     private void toast(String message) {
         runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_SHORT).show());
     }
-    @ExperimentalGetImage
-    private void analyzeImage(ImageProxy imageProxy) {
-        if (imageProxy.getImage() == null) {
-            imageProxy.close();
-            return;
-        }
-        InputImage image = InputImage.fromMediaImage(imageProxy.getImage(), imageProxy.getImageInfo().getRotationDegrees());
-        scanner.process(image).addOnSuccessListener(barcodes -> {
-            if (barcodes.isEmpty()) {
-                overlayView.clear();
-                return;
-            }
-            for (Barcode barcode : barcodes) {
-                Rect box = barcode.getBoundingBox();
-                if (box != null) overlayView.updateBox(box, imageProxy.getWidth(), imageProxy.getHeight());
-                String value = barcode.getRawValue();
-                if (value != null && !value.trim().isEmpty()) {
-                    collectScan(value.trim());
-                    break;
-                }
-            }
-        }).addOnCompleteListener(task -> imageProxy.close());
-    }
 
     private void collectScan(String value) {
-        if (!scanningEnabled) return;
-
-        // Auto/Hold Scanning Enforcement
-        if (!isAutoScanMode && !isCameraTouched) return;
-
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         if (value.equals(lastScan) && now - lastScanAt < DUPLICATE_SCAN_WINDOW_MS) return;
         lastScan = value;
         lastScanAt = now;
@@ -644,7 +539,7 @@ public class OfflineScanActivity extends ComponentActivity {
         // Play the success beep sound
         triggerSuccessBeep();
 
-        OfflineCsvStore.ScanRow row = new OfflineCsvStore.ScanRow(value, now);
+        OfflineCsvStore.ScanRow row = new OfflineCsvStore.ScanRow(value, System.currentTimeMillis());
         pendingRows.add(row);
         runOnUiThread(() -> {
             updateStatusUI("Collected " + pendingRows.size() + " scans.", "pillConnected");
@@ -703,7 +598,7 @@ public class OfflineScanActivity extends ComponentActivity {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == CAMERA_PERMISSION_REQUEST && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            startCamera();
+            camera.startIfReady();
         } else {
             updateStatusUI("Camera permission denied.", "btnDisconnect");
         }
@@ -724,98 +619,9 @@ public class OfflineScanActivity extends ComponentActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        scanner.close();
         if (toneGenerator != null) toneGenerator.release();
-        cameraExecutor.shutdown();
     }
 
-    // Modern Camera Overlay inner class ensuring UI consistency with MainActivity
-    private static class BarcodeOverlayView extends View {
-        private final Paint overlayPaint;
-        private final Paint clearPaint;
-        private final Paint framePaint;
-        private final Paint boxPaint;
-        private final RectF calculatedRect = new RectF();
-        private boolean hasTarget = false;
-
-        public BarcodeOverlayView(Context context) {
-            super(context);
-            // Disable hardware acceleration to ensure CLEAR mode works properly
-            setLayerType(LAYER_TYPE_SOFTWARE, null);
-
-            overlayPaint = new Paint();
-            overlayPaint.setColor(Color.parseColor("#800B0F1A")); // Semi-transparent dark overlay
-
-            clearPaint = new Paint();
-            clearPaint.setAntiAlias(true);
-            clearPaint.setColor(Color.TRANSPARENT);
-            clearPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
-
-            framePaint = new Paint();
-            framePaint.setColor(MainActivity.color("cardStroke"));
-            framePaint.setStyle(Paint.Style.STROKE);
-            framePaint.setStrokeWidth(6f);
-            framePaint.setAntiAlias(true);
-
-            boxPaint = new Paint();
-            boxPaint.setColor(MainActivity.color("accentGreen"));
-            boxPaint.setStyle(Paint.Style.STROKE);
-            boxPaint.setStrokeWidth(8f);
-            boxPaint.setAntiAlias(true);
-        }
-
-        private float dpToPx(float dp) {
-            return dp * getContext().getResources().getDisplayMetrics().density;
-        }
-
-        public void updateBox(Rect rect, int imageWidth, int imageHeight) {
-            float scaleX = (float) getWidth() / imageHeight;
-            float scaleY = (float) getHeight() / imageWidth;
-
-            calculatedRect.left = rect.left * scaleX;
-            calculatedRect.right = rect.right * scaleX;
-            calculatedRect.top = rect.top * scaleY;
-            calculatedRect.bottom = rect.bottom * scaleY;
-
-            hasTarget = true;
-            postInvalidate();
-        }
-
-        public void clear() {
-            if (hasTarget) {
-                hasTarget = false;
-                postInvalidate();
-            }
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float w = getWidth();
-            float h = getHeight();
-
-            // Draw full semi-transparent dark background
-            canvas.drawRect(0, 0, w, h, overlayPaint);
-
-            // Define central rounded rectangle cutout area matching MainActivity
-            float boxSize = (Math.min(w, h) * 0.98f) - dpToPx(5);
-            float cx = w / 2f;
-            float cy = h / 2f;
-            RectF scanArea = new RectF(cx - boxSize / 2f, cy - boxSize / 2f, cx + boxSize / 2f, cy + boxSize / 2f);
-            float cornerRadius = 60f;
-
-            // Cut out the center hole
-            canvas.drawRoundRect(scanArea, cornerRadius, cornerRadius, clearPaint);
-
-            // Draw stroke outline around the hole
-            canvas.drawRoundRect(scanArea, cornerRadius, cornerRadius, framePaint);
-
-            // Draw Dynamic Green Bounding Box around detected code
-            if (hasTarget) {
-                canvas.drawRoundRect(calculatedRect, 16f, 16f, boxPaint);
-            }
-        }
-    }
     private void triggerSuccessBeep() {
         try { if (toneGenerator != null) toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP, 150); } catch (Exception ignored) {}
     }

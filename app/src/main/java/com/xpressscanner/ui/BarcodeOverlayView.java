@@ -2,76 +2,63 @@ package com.xpressscanner.ui;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.view.View;
 
-public class BarcodeOverlayView extends View {
-    private final Paint bracketPaint;
-    private final Paint boxPaint;
-    private final RectF calculatedRect = new RectF();
-    private boolean hasTarget = false;
-    private final float padding = 40f;
-    private final float bracketLength = 60f;
+public final class BarcodeOverlayView extends View {
+    private static final float CORNER_RADIUS = 60f;
+    private final Paint shade = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint frame = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint box = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path mask = new Path();
+    private final RectF guide = new RectF();
+    private final Rect target = new Rect();
 
     public BarcodeOverlayView(Context context) {
         super(context);
-
-        bracketPaint = new Paint();
-        bracketPaint.setColor(AppColors.color("cardStroke"));
-        bracketPaint.setStyle(Paint.Style.STROKE);
-        bracketPaint.setStrokeWidth(12f);
-        bracketPaint.setStrokeCap(Paint.Cap.ROUND);
-        bracketPaint.setAntiAlias(true);
-
-        boxPaint = new Paint();
-        boxPaint.setColor(AppColors.color("accentGreen"));
-        boxPaint.setStyle(Paint.Style.STROKE);
-        boxPaint.setStrokeWidth(8f);
-        boxPaint.setAntiAlias(true);
+        shade.setColor(Color.parseColor("#800B0F1A"));
+        frame.setColor(AppColors.color("cardStroke"));
+        frame.setStyle(Paint.Style.STROKE);
+        frame.setStrokeWidth(6f);
+        box.setColor(AppColors.color("accentGreen"));
+        box.setStyle(Paint.Style.STROKE);
+        box.setStrokeWidth(8f);
     }
 
-    public void updateBox(Rect rect, int imageWidth, int imageHeight) {
-        float scaleX = (float) getWidth() / imageHeight;
-        float scaleY = (float) getHeight() / imageWidth;
-
-        calculatedRect.left = rect.left * scaleX;
-        calculatedRect.right = rect.right * scaleX;
-        calculatedRect.top = rect.top * scaleY;
-        calculatedRect.bottom = rect.bottom * scaleY;
-
-        hasTarget = true;
-        postInvalidate();
+    @Override
+    protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
+        float size = Math.min(w, h) * 0.98f - 5 * getResources().getDisplayMetrics().density;
+        guide.set((w - size) / 2, (h - size) / 2, (w + size) / 2, (h + size) / 2);
+        mask.reset();
+        mask.setFillType(Path.FillType.EVEN_ODD);
+        mask.addRect(0, 0, w, h, Path.Direction.CW);
+        mask.addRoundRect(guide, CORNER_RADIUS, CORNER_RADIUS, Path.Direction.CW);
+        target.setEmpty();
     }
 
-    public void clear() {
-        if (hasTarget) {
-            hasTarget = false;
-            postInvalidate();
+    /** MlKitAnalyzer already applies sensor rotation and PreviewView's center crop. */
+    public void showTarget(Rect bounds) {
+        if (bounds == null) {
+            if (target.isEmpty()) return;
+            target.setEmpty();
+        } else {
+            if (target.equals(bounds)) return;
+            target.set(bounds);
         }
+        invalidate();
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float w = getWidth();
-        float h = getHeight();
-
-        canvas.drawLine(padding, padding + bracketLength, padding, padding, bracketPaint);
-        canvas.drawLine(padding, padding, padding + bracketLength, padding, bracketPaint);
-
-        canvas.drawLine(w - padding - bracketLength, padding, w - padding, padding, bracketPaint);
-        canvas.drawLine(w - padding, padding, w - padding, padding + bracketLength, bracketPaint);
-
-        canvas.drawLine(padding, h - padding - bracketLength, padding, h - padding, bracketPaint);
-        canvas.drawLine(padding, h - padding, padding + bracketLength, h - padding, bracketPaint);
-
-        canvas.drawLine(w - padding - bracketLength, h - padding, w - padding, h - padding, bracketPaint);
-        canvas.drawLine(w - padding, h - padding, w - padding, h - padding - bracketLength, bracketPaint);
-
-        if (hasTarget) {
-            canvas.drawRoundRect(calculatedRect, 16f, 16f, boxPaint);
+        canvas.drawPath(mask, shade);
+        canvas.drawRoundRect(guide, CORNER_RADIUS, CORNER_RADIUS, frame);
+        if (!target.isEmpty()) {
+            canvas.drawRoundRect(target.left, target.top, target.right, target.bottom, 16f, 16f, box);
         }
     }
 }

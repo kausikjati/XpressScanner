@@ -24,20 +24,15 @@ public final class HidKeyboardMapper {
         else if (c >= '1' && c <= '9') key = (byte) (c - '1' + 30);
         else if (c == '0') key = 39;
         else if (c == '\n') key = 40;
-        else if (c == ' ') key = 44;
-        else if (c == '-') key = 45;
-        else if (c == '=') key = 46;
-        else if (c == '[') key = 47;
-        else if (c == ']') key = 48;
-        else if (c == '\\') key = 49;
-        else if (c == ';') key = 51;
-        else if (c == '\'') key = 52;
-        else if (c == ',') key = 54;
-        else if (c == '.') key = 55;
-        else if (c == '/') key = 56;
-        else if (c == '_') { mod = 2; key = 45; }
-        else if (c == '+') { mod = 2; key = 46; }
-        else if (c == ':') { mod = 2; key = 51; }
+        else {
+            // US keyboard layout. Usage 50 (non-US #) is unused and padded with a space.
+            int plain = " -=[]\\ ;'`,./".indexOf(c);
+            int shifted = " _+{}| :\"~<>?".indexOf(c);
+            int digit = "!@#$%^&*()".indexOf(c);
+            if (plain >= 0) key = (byte) (44 + plain);
+            else if (shifted >= 0) { mod = 2; key = (byte) (44 + shifted); }
+            else if (digit >= 0) { mod = 2; key = (byte) (30 + digit); }
+        }
         return new byte[]{mod, 0, key, 0, 0, 0, 0, 0};
     }
 }
