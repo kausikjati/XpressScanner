@@ -1,3 +1,4 @@
 <resources>
-    <color name="black">#FF000000</color>
+    <color name="ink">#0B101A</color>
+    <color name="mint">#63F3CB</color>
 </resources>
