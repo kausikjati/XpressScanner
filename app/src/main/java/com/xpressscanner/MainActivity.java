@@ -1,5 +1,7 @@
 package com.xpressscanner;
 
+import static com.xpressscanner.ui.AppColors.*;
+
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
@@ -9,11 +11,11 @@ import android.bluetooth.BluetoothHidDeviceAppQosSettings;
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings;
 import android.bluetooth.BluetoothProfile;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.os.Build;
@@ -27,11 +29,8 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.ImageButton;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -39,23 +38,17 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
 import androidx.activity.ComponentActivity;
-import androidx.camera.view.PreviewView;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.xpressscanner.logic.HidKeyboardMapper;
 import com.xpressscanner.logic.ScanHistoryRepository;
-import com.xpressscanner.ui.AppColors;
-import com.xpressscanner.ui.BarcodeOverlayView;
+import com.xpressscanner.ui.ScannerLayout;
+import com.xpressscanner.ui.ScannerUi;
 import com.xpressscanner.viewmodel.ScannerViewModel;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -75,13 +68,12 @@ public class MainActivity extends ComponentActivity {
     private ScannerCamera camera;
 
     // UI Elements
-    private LinearLayout statusCard;
-    private View statusDot;
-    private TextView statusText;
+    private ScannerUi ui;
+    private ScannerLayout screen;
     private TextView lastScanText;
     private EditText manualInput;
     private Button deviceButton;
-    private ImageButton connectButton;
+    private Button connectButton;
 
     private BluetoothAdapter bluetoothAdapter;
     private final ArrayList<BluetoothDevice> pairedDevices = new ArrayList<>();
@@ -135,23 +127,6 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
-    public static int color(String key) {
-        return AppColors.color(key);
-    }
-
-    private TextView sectionLabel(String text) {
-        TextView label = new TextView(this);
-        label.setText(text);
-        label.setTextSize(11);
-        label.setTextColor(color("textLabel"));
-        label.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        label.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(dp(2), 0, 0, dp(8));
-        label.setLayoutParams(lp);
-        return label;
-    }
-
     @Override
     public void onUserInteraction() {
         super.onUserInteraction();
@@ -166,304 +141,59 @@ public class MainActivity extends ComponentActivity {
         });
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private void buildLayout() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(color("bg"));
-        root.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        ui = new ScannerUi(this);
+        screen = new ScannerLayout(this, ui);
+        screen.header.addView(ui.icon(R.drawable.ic_scan_logo, MINT), dp(32), dp(32));
+        ui.gap(screen.header, 10);
+        screen.title(R.string.app_name);
+        Button offline = ui.button(R.string.offline, R.drawable.ic_offline_scan, VIOLET, VIOLET_SURFACE);
+        offline.setOnClickListener(v -> startActivity(new android.content.Intent(this, OfflineScanActivity.class)));
+        screen.header.addView(offline);
+        buildConnectionPanel();
 
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
-            Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(dp(20) + insets.left, dp(18) + insets.top, dp(20) + insets.right, dp(18) + insets.bottom);
-            return WindowInsetsCompat.CONSUMED;
-        });
-
-        // Brand Row
-        LinearLayout brandRow = new LinearLayout(this);
-        brandRow.setOrientation(LinearLayout.HORIZONTAL);
-        brandRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        brandParams.setMargins(0, 0, 0, dp(12));
-        brandRow.setLayoutParams(brandParams);
-
-        ImageView logoView = new ImageView(this);
-        logoView.setImageResource(R.drawable.ic_scan_logo);
-        logoView.setPadding(0, 0, 0, 0);
-        logoView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LinearLayout.LayoutParams logoParams = new LinearLayout.LayoutParams(dp(36), dp(36));
-        logoParams.setMargins(0, 0, dp(8), 0);
-        brandRow.addView(logoView, logoParams);
-
-        LinearLayout titleBlock = new LinearLayout(this);
-        titleBlock.setOrientation(LinearLayout.VERTICAL);
-        titleBlock.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView appTitle = new TextView(this);
-        appTitle.setText("Xpress Scanner");
-        appTitle.setTextSize(18);
-        appTitle.setTextColor(color("textMain"));
-        appTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        appTitle.setSingleLine(true);
-        appTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        titleBlock.addView(appTitle);
-
-        TextView appSubtitle = new TextView(this);
-        appSubtitle.setText("Bluetooth barcode wedge");
-        appSubtitle.setTextSize(12);
-        appSubtitle.setTextColor(color("textSub"));
-        appSubtitle.setSingleLine(true);
-        appSubtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        titleBlock.addView(appSubtitle);
-        brandRow.addView(titleBlock);
-
-        LinearLayout offlineScanButton = new LinearLayout(this);
-        offlineScanButton.setOrientation(LinearLayout.HORIZONTAL);
-        offlineScanButton.setGravity(Gravity.CENTER);
-        offlineScanButton.setBackground(createCardDrawable(color("card"), color("cardStroke"), 38));
-        offlineScanButton.setOnClickListener(v -> startActivity(new android.content.Intent(this, OfflineScanActivity.class)));
-        ImageView offlineScanIcon = new ImageView(this);
-        offlineScanIcon.setImageResource(R.drawable.ic_offline_scan);
-        offlineScanIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LinearLayout.LayoutParams offlineIconParams = new LinearLayout.LayoutParams(dp(22), dp(22));
-        offlineIconParams.setMargins(0, 0, dp(6), 0);
-        offlineScanButton.addView(offlineScanIcon, offlineIconParams);
-        TextView offlineScanText = new TextView(this);
-        offlineScanText.setText("OFFLINE");
-        offlineScanText.setTextSize(12);
-        offlineScanText.setTextColor(color("accentIndigo"));
-        offlineScanText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        offlineScanButton.addView(offlineScanText);
-        brandRow.addView(offlineScanButton, new LinearLayout.LayoutParams(dp(120), dp(42)));
-
-        root.addView(brandRow);
-
-        // Status Pill Row
-        LinearLayout headerRow = new LinearLayout(this);
-        headerRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams headerParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        headerParams.setMargins(0, 0, 0, dp(16));
-        headerRow.setLayoutParams(headerParams);
-
-        statusCard = new LinearLayout(this);
-        statusCard.setOrientation(LinearLayout.HORIZONTAL);
-        statusCard.setGravity(Gravity.CENTER);
-        statusCard.setBackground(createCardDrawable(color("pillDefault"), color("cardStroke"), 28));
-        statusCard.setPadding(dp(16), dp(11), dp(16), dp(12));
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        statusCard.setLayoutParams(cardParams);
-
-        statusDot = new View(this);
-        GradientDrawable statusDotShape = new GradientDrawable();
-        statusDotShape.setShape(GradientDrawable.OVAL);
-        statusDotShape.setColor(color("textSub"));
-        statusDot.setBackground(statusDotShape);
-        LinearLayout.LayoutParams statusDotParams = new LinearLayout.LayoutParams(dp(8), dp(8));
-        statusDotParams.setMargins(0, 0, dp(8), 0);
-        statusCard.addView(statusDot, statusDotParams);
-
-        statusText = new TextView(this);
-        statusText.setText("Initializing system...");
-        statusText.setTextSize(15);
-        statusText.setTextColor(color("textMain"));
-        statusText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        statusText.setGravity(Gravity.CENTER);
-        statusCard.addView(statusText);
-        headerRow.addView(statusCard);
-
-        root.addView(headerRow);
-
-        root.addView(sectionLabel("QUICK CONNECT"));
-
-        // Bluetooth Panel
-        LinearLayout btPanel = new LinearLayout(this);
-        btPanel.setOrientation(LinearLayout.VERTICAL);
-        btPanel.setBackground(createCardDrawable(color("card"), color("cardStroke"), 22));
-        btPanel.setPadding(dp(10), dp(10), dp(10), dp(10));
-        btPanel.setElevation(dp(1));
-
-        LinearLayout quickConnectRow = new LinearLayout(this);
-        quickConnectRow.setOrientation(LinearLayout.HORIZONTAL);
-        quickConnectRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        deviceButton = new Button(this);
-        deviceButton.setText("Select Bluetooth Device");
-        deviceButton.setAllCaps(false);
-        deviceButton.setTextSize(14);
-        deviceButton.setTextColor(color("textMain"));
-        deviceButton.setBackground(createCardDrawable(color("card"), 0, 12));
-        deviceButton.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_bluetooth, 0, 0, 0);
-        deviceButton.setCompoundDrawablePadding(dp(12));
-        deviceButton.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        deviceButton.setPadding(dp(16), 0, dp(16), 0);
-        deviceButton.setOnClickListener(v -> {
-            if (requestBluetoothPermissionIfNeeded()) loadPairedDevices();
-        });
-
-        ImageButton refreshButton = new ImageButton(this);
-        refreshButton.setBackground(createCardDrawable(color("btnRefresh"), 0, 10));
-        refreshButton.setImageResource(R.drawable.ic_refresh);
-        refreshButton.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        refreshButton.setPadding(dp(12), dp(12), dp(12), dp(12));
-        refreshButton.setOnClickListener(v -> {
-            if (requestBluetoothPermissionIfNeeded()) loadPairedDevices();
-        });
-
-        connectButton = new ImageButton(this);
-        connectButton.setBackground(createCardDrawable(color("btnConnect"), 0, 10));
-        connectButton.setImageResource(R.drawable.ic_link);
-        connectButton.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        connectButton.setPadding(dp(12), dp(12), dp(12), dp(12));
-        connectButton.setOnClickListener(v -> {
-            if (requestBluetoothPermissionIfNeeded()) toggleConnection();
-        });
-
-        LinearLayout.LayoutParams deviceParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        deviceParams.setMargins(0, 0, dp(8), 0);
-        quickConnectRow.addView(deviceButton, deviceParams);
-        LinearLayout.LayoutParams refreshParams = new LinearLayout.LayoutParams(dp(48), dp(48));
-        refreshParams.setMargins(0, 0, dp(8), 0);
-        quickConnectRow.addView(refreshButton, refreshParams);
-        quickConnectRow.addView(connectButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        btPanel.addView(quickConnectRow);
-        root.addView(btPanel);
-
-        // Viewport / Camera Frame
-        FrameLayout cameraContainer = new FrameLayout(this);
-        LinearLayout.LayoutParams cameraContainerParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        cameraContainerParams.setMargins(0, dp(14), 0, dp(12));
-        cameraContainer.setLayoutParams(cameraContainerParams);
-
-        cameraContainer.setBackground(createCardDrawable(Color.BLACK, color("cardStroke"), 28));
-        cameraContainer.setClipToOutline(true);
-        cameraContainer.setElevation(dp(2));
-
-        PreviewView previewView = new PreviewView(this);
-        previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER);
-
-        cameraContainer.addView(previewView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        BarcodeOverlayView barcodeOverlayView = new BarcodeOverlayView(this);
-        cameraContainer.addView(barcodeOverlayView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        camera = new ScannerCamera(this, previewView, barcodeOverlayView, this::handleScan,
-                () -> updateStatusUI("Camera init failed.", "btnDisconnect"));
+        camera = new ScannerCamera(this, screen.preview, screen.overlay, this::handleScan,
+                () -> updateStatusUI("Camera init failed.", CORAL));
         camera.setAutoScan(viewModel.isAutoScanMode());
-
-        ImageButton modeButton = new ImageButton(this);
-        modeButton.setImageResource(viewModel.isAutoScanMode() ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause);
-        modeButton.setColorFilter(Color.WHITE);
-        modeButton.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        modeButton.setBackground(createCardDrawable(color(viewModel.isAutoScanMode() ? "overlay" : "overlayActive"), 0, 24));
-        modeButton.setPadding(dp(10), dp(10), dp(10), dp(10));
-        FrameLayout.LayoutParams modeParams = new FrameLayout.LayoutParams(dp(44), dp(44));
-        modeParams.gravity = Gravity.BOTTOM | Gravity.START;
-        modeParams.setMargins(dp(14), 0, 0, dp(14));
-        modeButton.setLayoutParams(modeParams);
-        modeButton.setOnClickListener(v -> {
+        screen.showMode(viewModel.isAutoScanMode());
+        screen.mode.setOnClickListener(v -> {
             boolean autoScan = viewModel.toggleAutoScanMode();
             camera.setAutoScan(autoScan);
-            modeButton.setImageResource(autoScan ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause); // Pause = Hold
-            modeButton.setBackground(createCardDrawable(color(autoScan ? "overlay" : "overlayActive"), 0, 24));
-            toast(autoScan ? "Auto Scan Enabled" : "Tap and hold camera to scan");
+            screen.showMode(autoScan);
+            toast(autoScan ? "Auto scan enabled" : "Tap and hold the camera to scan");
         });
-        cameraContainer.addView(modeButton);
-
-        // Floating Flash Toggle (Bottom-Right)
-        ImageButton flashButton = new ImageButton(this);
-        flashButton.setImageResource(R.drawable.ic_flash_off);
-        flashButton.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        flashButton.setPadding(dp(10), dp(10), dp(10), dp(10));
-        flashButton.setBackground(createCardDrawable(color("overlay"), 0, 24));
-        FrameLayout.LayoutParams flashParams = new FrameLayout.LayoutParams(dp(44), dp(44));
-        flashParams.gravity = Gravity.BOTTOM | Gravity.END;
-        flashParams.setMargins(0, 0, dp(14), dp(14));
-        flashButton.setLayoutParams(flashParams);
-        flashButton.setOnClickListener(v -> {
+        screen.flash.setOnClickListener(v -> {
             if (!camera.toggleTorch()) toast("Flash not supported.");
         });
-        camera.observeTorch(on -> {
-            flashButton.setImageResource(on ? R.drawable.ic_flash : R.drawable.ic_flash_off);
-            flashButton.setBackground(createCardDrawable(MainActivity.color(on ? "overlayActive" : "overlay"), 0, 24));
-        });
-        cameraContainer.addView(flashButton);
+        camera.observeTorch(screen::showFlash);
 
-        root.addView(cameraContainer);
+        LinearLayout latest = ui.row();
+        latest.addView(ui.icon(R.drawable.ic_barcode, VIOLET), dp(28), dp(28));
+        ui.gap(latest, 12);
+        LinearLayout value = ui.column();
+        value.addView(ui.caption(R.string.last_scan));
+        lastScanText = ui.text(getString(R.string.no_scan), 16, TEXT, true);
+        ui.oneLine(lastScanText);
+        lastScanText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        value.addView(lastScanText, ui.line(3));
+        latest.addView(value, ui.grow());
+        ImageButton help = ui.iconButton(R.drawable.ic_info, R.string.help, MUTED, 0);
+        help.setOnClickListener(v -> showInstructionsDialog());
+        latest.addView(help, dp(48), dp(48));
+        screen.below.addView(latest, ui.line(0));
 
-        // History Row
-        LinearLayout historyRow = new LinearLayout(this);
-        historyRow.setOrientation(LinearLayout.HORIZONTAL);
-        historyRow.setGravity(Gravity.CENTER_VERTICAL);
-        historyRow.setPadding(0, 0, 0, 0);
+        Button history = ui.button(R.string.history, R.drawable.ic_history, TEXT, RAISED);
+        history.setOnClickListener(v -> showHistoryDialog());
+        Button bulk = ui.button(R.string.bulk, R.drawable.ic_bulk, TEXT, RAISED);
+        bulk.setOnClickListener(v -> showBulkSendDialog());
+        screen.below.addView(ui.actions(history, bulk), ui.line(screen.spacing));
 
-        ImageButton historyBtn = new ImageButton(this);
-        historyBtn.setImageResource(R.drawable.ic_history);
-        historyBtn.setColorFilter(color("textSub"));
-        historyBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        historyBtn.setBackground(createCardDrawable(color("card"), color("cardStroke"), 18));
-        historyBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
-        LinearLayout.LayoutParams historyBtnParams = new LinearLayout.LayoutParams(dp(48), dp(48));
-        historyBtnParams.setMargins(0, 0, dp(10), 0);
-        historyBtn.setLayoutParams(historyBtnParams);
-        historyBtn.setOnClickListener(v -> showHistoryDialog());
-        historyRow.addView(historyBtn);
-
-        lastScanText = new TextView(this);
-        lastScanText.setText("Ready for data...");
-        lastScanText.setTextColor(color("textSub"));
-        lastScanText.setTextSize(13);
-        lastScanText.setTypeface(android.graphics.Typeface.MONOSPACE);
-        lastScanText.setPadding(dp(12), 0, 0, 0);
-        lastScanText.setSingleLine(true);
-        lastScanText.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        lastScanText.setGravity(Gravity.CENTER_VERTICAL);
-        lastScanText.setBackground(createCardDrawable(color("card"), color("cardStroke"), 18));
-
-        LinearLayout.LayoutParams lastScanParams =
-                new LinearLayout.LayoutParams(0, dp(48), 1f);
-        historyRow.addView(lastScanText, lastScanParams);
-
-        // Bulk Auto Sender Button
-        ImageButton bulkSendBtn = new ImageButton(this);
-        bulkSendBtn.setImageResource(android.R.drawable.ic_menu_agenda);
-        bulkSendBtn.setColorFilter(color("textSub"));
-        bulkSendBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        bulkSendBtn.setBackground(createCardDrawable(color("card"), color("cardStroke"), 18));
-        bulkSendBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
-        LinearLayout.LayoutParams bulkBtnParams = new LinearLayout.LayoutParams(dp(48), dp(48));
-        bulkBtnParams.setMargins(dp(10), 0, 0, 0);
-        bulkSendBtn.setLayoutParams(bulkBtnParams);
-        bulkSendBtn.setOnClickListener(v -> showBulkSendDialog());
-        historyRow.addView(bulkSendBtn);
-
-        root.addView(historyRow);
-
-        LinearLayout.LayoutParams manualLabelParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        manualLabelParams.setMargins(dp(2), dp(10), 0, dp(6));
-        TextView manualLabel = sectionLabel("MANUAL ENTRY");
-        manualLabel.setLayoutParams(manualLabelParams);
-        root.addView(manualLabel);
-
-        // Manual Intervention Console
-        LinearLayout manualPanel = new LinearLayout(this);
-        manualPanel.setOrientation(LinearLayout.HORIZONTAL);
-        manualPanel.setGravity(Gravity.CENTER_VERTICAL);
-        manualPanel.setBackground(createCardDrawable(color("card"), color("cardStroke"), 22));
-        manualPanel.setPadding(dp(10), dp(10), dp(10), dp(10));
-        manualPanel.setElevation(dp(1));
-
-        manualInput = new EditText(this);
+        LinearLayout manualPanel = ui.row();
+        manualInput = ui.input(R.string.manual);
         manualInput.setSingleLine(true);
-        manualInput.setHint("Enter value manually");
-        manualInput.setHintTextColor(color("textSub"));
-        manualInput.setTextColor(color("textMain"));
-        manualInput.setTextSize(16);
         manualInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
-
-        manualInput.setBackground(createCardDrawable(color("inputBg"), 0, 16));
-        manualInput.setPadding(dp(14), dp(8), dp(14), dp(8));
-
+        manualInput.setCompoundDrawablesRelative(ui.drawable(R.drawable.ic_keyboard, MUTED, 22), null, null, null);
+        manualInput.setCompoundDrawablePadding(dp(10));
         manualInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEND) {
                 sendManualValue();
@@ -472,12 +202,9 @@ public class MainActivity extends ComponentActivity {
             return false;
         });
 
-        // Icon Based Manual Send Button (Height and padding refined)
-        ImageButton sendButton = new ImageButton(this);
-        sendButton.setImageResource(R.drawable.ic_send);
-        sendButton.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        sendButton.setBackground(createCardDrawable(color("btnSend"), 0, 16));
-        sendButton.setPadding(dp(10), dp(10), dp(10), dp(10));
+        ImageButton sendButton = ui.iconButton(R.drawable.ic_send, R.string.send, INK, MINT);
+        sendButton.setBackground(ui.action(MINT, 17));
+        ui.pad(sendButton, 15, 15);
         sendButton.setOnClickListener(v -> sendManualValue());
 
         // Disable by default and reduce alpha
@@ -500,133 +227,68 @@ public class MainActivity extends ComponentActivity {
             public void afterTextChanged(android.text.Editable s) {}
         });
 
-        // Reduced height to dp(43)
-        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, dp(43), 1f);
-        inputParams.setMargins(0, 0, dp(10), 0);
-        manualPanel.addView(manualInput, inputParams);
-        manualPanel.addView(sendButton, new LinearLayout.LayoutParams(dp(43), dp(43)));
-
-        root.addView(manualPanel);
-
-        setContentView(root);
+        manualPanel.addView(manualInput, ui.grow());
+        ui.gap(manualPanel, 10);
+        manualPanel.addView(sendButton, dp(54), dp(54));
+        screen.below.addView(manualPanel, ui.line(screen.spacing));
+        screen.install();
     }
 
-    // --- BULK AUTO SENDER SYSTEM ---
-// --- BULK AUTO SENDER SYSTEM ---
+    private void buildConnectionPanel() {
+        LinearLayout panel = ui.card();
+        ui.pad(panel, 10, screen.spacing / 2);
+        LinearLayout devices = ui.row();
+        deviceButton = ui.button(R.string.device, R.drawable.ic_bluetooth, TEXT, 0);
+        deviceButton.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        ui.oneLine(deviceButton);
+        ui.pad(deviceButton, 2, 6);
+        deviceButton.setCompoundDrawablesRelative(ui.drawable(R.drawable.ic_bluetooth, VIOLET, 24),
+                null, ui.drawable(R.drawable.ic_down, MUTED, 16), null);
+        deviceButton.setOnClickListener(v -> {
+            if (requestBluetoothPermissionIfNeeded()) loadPairedDevices();
+        });
+        devices.addView(deviceButton, ui.grow());
+        ImageButton refresh = ui.iconButton(R.drawable.ic_refresh, R.string.refresh, MUTED, 0);
+        refresh.setOnClickListener(v -> {
+            if (requestBluetoothPermissionIfNeeded()) loadPairedDevices();
+        });
+        devices.addView(refresh, dp(48), dp(48));
+        connectButton = ui.button(R.string.connect, 0, INK, MINT);
+        connectButton.setOnClickListener(v -> {
+            if (requestBluetoothPermissionIfNeeded()) toggleConnection();
+        });
+        panel.addView(devices);
+        if (getResources().getConfiguration().fontScale > 1.15f) {
+            panel.addView(connectButton, ui.line(4));
+        } else {
+            devices.addView(connectButton);
+        }
+        screen.showStatus(getString(R.string.disconnected), MUTED);
+        ui.pad(screen.status, 8, 5);
+        panel.addView(screen.status, ui.line(2));
+        screen.above.addView(panel);
+    }
+
     private void showBulkSendDialog() {
-        LinearLayout dialogLayout = new LinearLayout(this);
-        dialogLayout.setOrientation(LinearLayout.VERTICAL);
-        dialogLayout.setPadding(dp(16), dp(16), dp(16), dp(16));
-        dialogLayout.setBackgroundColor(color("bg"));
-
-        // Custom Header with Redesigned Close Button
-        LinearLayout headerRow = new LinearLayout(this);
-        headerRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams headerParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        headerParams.setMargins(0, 0, 0, dp(16));
-        headerRow.setLayoutParams(headerParams);
-
-        TextView titleTv = new TextView(this);
-        titleTv.setText("Bulk Auto-Sender");
-        titleTv.setTextColor(Color.WHITE);
-        titleTv.setTextSize(18);
-        titleTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        headerRow.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        ImageButton closeBtn = new ImageButton(this);
-        closeBtn.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
-        closeBtn.setBackground(createCardDrawable(color("cardStroke"), 0, 20));
-        closeBtn.setColorFilter(Color.WHITE);
-        closeBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        closeBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        headerRow.addView(closeBtn, new LinearLayout.LayoutParams(dp(36), dp(36)));
-
-        dialogLayout.addView(headerRow);
-
-        // Text Area (Increased Height)
-        EditText bulkInput = new EditText(this);
-        bulkInput.setHint("Paste multiple barcodes here\n14344965381363\n134096105661695\n...");
-        bulkInput.setHintTextColor(color("textSub"));
-        bulkInput.setTextColor(color("textMain"));
-        bulkInput.setTextSize(15);
-        bulkInput.setBackground(createCardDrawable(color("inputBg"), color("cardStroke"), 8));
-        bulkInput.setPadding(dp(12), dp(12), dp(12), dp(12));
+        ScannerUi.Sheet sheet = ui.new Sheet(R.string.bulk);
+        EditText bulkInput = ui.input(R.string.bulk_hint);
         bulkInput.setGravity(Gravity.TOP | Gravity.START);
         bulkInput.setSingleLine(false);
-        bulkInput.setMinLines(12);
-        bulkInput.setMaxLines(16);
-
-        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        inputParams.setMargins(0, 0, 0, dp(16));
-        dialogLayout.addView(bulkInput, inputParams);
-
-        // Bottom Control Row
-        LinearLayout controlRow = new LinearLayout(this);
-        controlRow.setOrientation(LinearLayout.HORIZONTAL);
-        controlRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams controlParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        controlRow.setLayoutParams(controlParams);
-
-        // Left Side: Switch
-        LinearLayout switchContainer = new LinearLayout(this);
-        switchContainer.setOrientation(LinearLayout.HORIZONTAL);
-        switchContainer.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-
+        bulkInput.setMinLines(6);
+        bulkInput.setMaxLines(10);
+        sheet.body.addView(bulkInput, ui.line(0));
         Switch repeatSwitch = new Switch(this);
-        switchContainer.addView(repeatSwitch);
-
-        TextView repeatLabel = new TextView(this);
-        repeatLabel.setText("Send Twice");
-        repeatLabel.setTextColor(color("textMain"));
-        repeatLabel.setTextSize(14);
-        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        labelParams.setMargins(dp(8), 0, 0, 0);
-        switchContainer.addView(repeatLabel, labelParams);
-
-        controlRow.addView(switchContainer, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        // Right Side: Action Buttons
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-
-        // Stop Button
-        ImageButton stopBtn = new ImageButton(this);
-        GradientDrawable stopSquare = new GradientDrawable();
-        stopSquare.setShape(GradientDrawable.RECTANGLE);
-        stopSquare.setColor(Color.WHITE);
-        stopSquare.setSize(dp(16), dp(16));
-        stopSquare.setCornerRadius(dp(3));
-        stopBtn.setImageDrawable(stopSquare);
-        stopBtn.setScaleType(ImageView.ScaleType.CENTER);
-        stopBtn.setBackground(createCardDrawable(color("btnDisconnect"), 0, 24));
-        LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(dp(48), dp(48));
-        stopParams.setMargins(0, 0, dp(12), 0);
-        btnRow.addView(stopBtn, stopParams);
-
-        // Send Button
-        ImageButton sendBtn = new ImageButton(this);
-        sendBtn.setImageResource(R.drawable.ic_send);
-        sendBtn.setColorFilter(Color.WHITE);
-        sendBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        sendBtn.setPadding(dp(12), dp(12), dp(12), dp(12));
-        sendBtn.setBackground(createCardDrawable(color("btnConnect"), 0, 24));
-        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(dp(48), dp(48));
-        btnRow.addView(sendBtn, sendParams);
-
-        controlRow.addView(btnRow);
-        dialogLayout.addView(controlRow);
-
-        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setView(dialogLayout)
-                .show();
-
-        dialog.getWindow().setBackgroundDrawable(createCardDrawable(color("card"), color("cardStroke"), 12));
-
+        repeatSwitch.setText(R.string.repeat);
+        repeatSwitch.setTextColor(TEXT);
+        repeatSwitch.setTextSize(15);
+        repeatSwitch.setMinimumHeight(dp(52));
+        sheet.body.addView(repeatSwitch, ui.line(8));
+        Button stopBtn = ui.button(R.string.stop, R.drawable.ic_stop, CORAL, DANGER);
+        Button sendBtn = ui.button(R.string.send_all, R.drawable.ic_send, INK, MINT);
+        sheet.body.addView(ui.actions(stopBtn, sendBtn), ui.line(12));
+        sheet.show();
+        Dialog dialog = sheet.dialog;
         camera.setDialogOpen(true);
-
-        closeBtn.setOnClickListener(v -> dialog.dismiss());
 
         final boolean[] isBulkSending = {false};
 
@@ -770,92 +432,22 @@ public class MainActivity extends ComponentActivity {
     private void showHistoryDialog() {
         List<ScanHistoryRepository.ScanHistoryItem> historyItems = historyRepository.getRecentHistory();
 
-        LinearLayout dialogLayout = new LinearLayout(this);
-        dialogLayout.setOrientation(LinearLayout.VERTICAL);
-        dialogLayout.setPadding(dp(16), dp(16), dp(16), dp(16));
-        dialogLayout.setBackgroundColor(color("bg"));
-
-        // Custom Header with Redesigned Close Button
-        LinearLayout headerRow = new LinearLayout(this);
-        headerRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams headerParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        headerParams.setMargins(0, 0, 0, dp(16));
-        headerRow.setLayoutParams(headerParams);
-
-        TextView titleTv = new TextView(this);
-        titleTv.setText("Scan History");
-        titleTv.setTextColor(Color.WHITE);
-        titleTv.setTextSize(18);
-        titleTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        headerRow.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        ImageButton closeBtn = new ImageButton(this);
-        closeBtn.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
-        closeBtn.setBackground(createCardDrawable(color("cardStroke"), 0, 20));
-        closeBtn.setColorFilter(Color.WHITE);
-        closeBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        closeBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        headerRow.addView(closeBtn, new LinearLayout.LayoutParams(dp(36), dp(36)));
-
-        dialogLayout.addView(headerRow);
-
-        ScrollView scrollView = new ScrollView(this);
-        LinearLayout listLayout = new LinearLayout(this);
-        listLayout.setOrientation(LinearLayout.VERTICAL);
-
+        ScannerUi.Sheet sheet = ui.new Sheet(R.string.scan_history);
         if (historyItems.isEmpty()) {
-            LinearLayout emptyState = new LinearLayout(this);
-            emptyState.setOrientation(LinearLayout.VERTICAL);
-            emptyState.setGravity(Gravity.CENTER);
-            emptyState.setPadding(0, dp(32), 0, dp(32));
-
-            ImageView emptyIcon = new ImageView(this);
-            emptyIcon.setImageResource(R.drawable.ic_empty_history);
-            LinearLayout.LayoutParams emptyIconParams = new LinearLayout.LayoutParams(dp(48), dp(48));
-            emptyIconParams.setMargins(0, 0, 0, dp(10));
-            emptyState.addView(emptyIcon, emptyIconParams);
-
-            TextView empty = new TextView(this);
-            empty.setText("No scans in the last 48 hours.");
-            empty.setTextColor(color("textSub"));
-            empty.setGravity(Gravity.CENTER);
-            emptyState.addView(empty);
-
-            listLayout.addView(emptyState);
-        } else {
-            for (ScanHistoryRepository.ScanHistoryItem item : historyItems) {
-                listLayout.addView(createHistoryItemView(item), historyItemLayoutParams());
-            }
+            sheet.body.addView(ui.empty(R.drawable.ic_history, R.string.empty_history));
         }
-
-        scrollView.addView(listLayout);
-
-        LinearLayout.LayoutParams scrlLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        dialogLayout.addView(scrollView, scrlLp);
-
+        for (ScanHistoryRepository.ScanHistoryItem item : historyItems) {
+            sheet.body.addView(createHistoryItemView(item), ui.line(8));
+        }
         Button clearAllBtn = null;
         if (!historyItems.isEmpty()) {
-            clearAllBtn = new Button(this);
-            clearAllBtn.setText("Clear All History");
-            clearAllBtn.setAllCaps(false);
-            clearAllBtn.setTextColor(Color.WHITE);
-            clearAllBtn.setBackground(createCardDrawable(color("btnDisconnect"), 0, 8));
-            LinearLayout.LayoutParams clearAllParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
-            clearAllParams.setMargins(0, dp(16), 0, 0);
-            dialogLayout.addView(clearAllBtn, clearAllParams);
+            clearAllBtn = ui.button(R.string.clear, R.drawable.ic_delete, CORAL, DANGER);
+            sheet.body.addView(clearAllBtn, ui.line(16));
         }
-
-        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setView(dialogLayout)
-                .show();
-
-        dialog.getWindow().setBackgroundDrawable(createCardDrawable(color("card"), color("cardStroke"), 12));
-
+        sheet.show();
+        Dialog dialog = sheet.dialog;
         camera.setDialogOpen(true);
         dialog.setOnDismissListener(d -> camera.setDialogOpen(false));
-
-        closeBtn.setOnClickListener(v -> dialog.dismiss());
 
         if (clearAllBtn != null) {
             clearAllBtn.setOnClickListener(v -> {
@@ -867,38 +459,12 @@ public class MainActivity extends ComponentActivity {
     }
 
     private View createHistoryItemView(ScanHistoryRepository.ScanHistoryItem item) {
-        LinearLayout itemCard = new LinearLayout(this);
-        itemCard.setOrientation(LinearLayout.VERTICAL);
-        itemCard.setBackground(createCardDrawable(color("card"), color("cardStroke"), 8));
-        itemCard.setPadding(dp(12), dp(12), dp(12), dp(12));
-
-        TextView timeTv = new TextView(this);
-        timeTv.setText(item.formattedTime);
-        timeTv.setTextColor(color("textSub"));
-        timeTv.setTextSize(12);
-        itemCard.addView(timeTv);
-
-        TextView valTv = new TextView(this);
-        valTv.setText(item.value);
-        valTv.setTextColor(color("textMain"));
-        valTv.setTextSize(16);
-        valTv.setTypeface(android.graphics.Typeface.MONOSPACE);
-        valTv.setPadding(0, dp(4), 0, 0);
-        itemCard.addView(valTv);
-
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.END);
-        LinearLayout.LayoutParams btnRowParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        btnRowParams.setMargins(0, dp(8), 0, 0);
-        btnRow.setLayoutParams(btnRowParams);
-
-        // Updated button backgrounds to radius '24' for perfect circular pills
-        ImageButton copyBtn = new ImageButton(this);
-        copyBtn.setImageResource(R.drawable.ic_copy);
-        copyBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        copyBtn.setBackground(createCardDrawable(color("btnRefresh"), 0, 24));
-        copyBtn.setPadding(dp(11), dp(8), dp(11), dp(8));
+        LinearLayout itemCard = ui.card();
+        itemCard.addView(ui.text(item.formattedTime, 13, MUTED, false));
+        TextView value = ui.text(item.value, 16, TEXT, false);
+        value.setTypeface(Typeface.MONOSPACE);
+        itemCard.addView(value, ui.line(6));
+        Button copyBtn = ui.button(R.string.copy, R.drawable.ic_copy, TEXT, RAISED);
         copyBtn.setOnClickListener(v -> {
             android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             android.content.ClipData clip = android.content.ClipData.newPlainText("Barcode", item.value);
@@ -906,69 +472,25 @@ public class MainActivity extends ComponentActivity {
             toast("Copied!");
         });
 
-        ImageButton sendBtn = new ImageButton(this);
-        sendBtn.setImageResource(R.drawable.ic_send);
-        sendBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        sendBtn.setBackground(createCardDrawable(color("btnSend"), 0, 24));
-        sendBtn.setPadding(dp(11), dp(8), dp(11), dp(8));
+        Button sendBtn = ui.button(R.string.resend, R.drawable.ic_send, VIOLET, VIOLET_SURFACE);
         sendBtn.setOnClickListener(v -> enqueueScan(item.value));
-
-        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(dp(44), dp(36));
-        btnParams.setMargins(dp(12), 0, 0, 0);
-        btnRow.addView(copyBtn, btnParams);
-        btnRow.addView(sendBtn, btnParams);
-        itemCard.addView(btnRow);
+        itemCard.addView(ui.actions(copyBtn, sendBtn), ui.line(12));
         return itemCard;
     }
 
-    private LinearLayout.LayoutParams historyItemLayoutParams() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 0, 0, dp(8));
-        return lp;
-    }
-
     private void showInstructionsDialog() {
-        String instructions = "1. Pair your Devices\n" +
-                "Open your phone's Android Settings > Bluetooth, and pair your phone with your Mac/PC.\n\n" +
-                "2. Start the Framework\n" +
-                "Wait for the top banner to say \"Scanner ready\".\n\n" +
-                "3. Connect to Computer\n" +
-                "Tap \"Select Bluetooth Device\" and choose your computer. Tap \"Connect\".\n\n" +
-                "4. Scan Barcodes\n" +
-                "Center the code. Tap to focus or pinch to zoom. Use the mode button to switch between automatic and hold-to-scan.";
-
-        new AlertDialog.Builder(this)
-                .setTitle("How to Use Scanner")
-                .setMessage(instructions)
-                .setPositiveButton("Got it", null)
-                .show();
+        ScannerUi.Sheet sheet = ui.new Sheet(R.string.help);
+        sheet.body.addView(ui.text(getText(R.string.instructions), 16, TEXT, false));
+        sheet.show();
     }
 
-    private GradientDrawable createCardDrawable(int bgColor, int strokeColor, int radiusDp) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(bgColor);
-        if (strokeColor != 0) drawable.setStroke(dp(1), strokeColor);
-        drawable.setCornerRadius(dp(radiusDp));
-        return drawable;
+    private void updateStatusUI(String message, int color) {
+        runOnUiThread(() -> screen.showStatus(message, color));
     }
 
-    private void updateStatusUI(String message, String colorKey) {
-        runOnUiThread(() -> {
-            statusText.setText(message);
-            statusCard.setBackground(createCardDrawable(color(colorKey), 0, 24));
-            GradientDrawable dotShape = new GradientDrawable();
-            dotShape.setShape(GradientDrawable.OVAL);
-            dotShape.setColor(statusDotColor(colorKey));
-            statusDot.setBackground(dotShape);
-        });
-    }
-
-    private int statusDotColor(String colorKey) {
-        switch (colorKey) {
-            case "pillConnected": return color("accentGreen");
-            case "btnDisconnect": return color("accentRed");
-            default: return color("textSub");
-        }
+    private void showConnectionAction(boolean connected) {
+        ui.style(connectButton, connected ? R.string.disconnect : R.string.connect, 0,
+                connected ? CORAL : INK, connected ? DANGER : MINT);
     }
 
     @SuppressLint("MissingPermission")
@@ -997,21 +519,15 @@ public class MainActivity extends ComponentActivity {
                 }
                 hidConnectedDevice = connected.get(0);
                 String name = hidConnectedDevice.getName() == null ? "Unknown Host" : hidConnectedDevice.getName();
-                updateStatusUI("Connected to " + name, "pillConnected");
-                runOnUiThread(() -> {
-                    connectButton.setBackground(createCardDrawable(color("btnDisconnect"), 0, 10));
-                    connectButton.setImageResource(R.drawable.ic_link_off);
-                });
+                updateStatusUI("Connected to " + name, MINT);
+                runOnUiThread(() -> showConnectionAction(true));
             } else {
                 hidConnectedDevice = null;
                 viewModel.clearPendingScans();
                 if (isAppRegistered) {
-                    updateStatusUI("Scanner ready. Select target.", "pillDefault");
+                    updateStatusUI("Ready to connect", MUTED);
                 }
-                runOnUiThread(() -> {
-                    connectButton.setBackground(createCardDrawable(color("btnConnect"), 0, 10));
-                    connectButton.setImageResource(R.drawable.ic_link);
-                });
+                runOnUiThread(() -> showConnectionAction(false));
             }
         }
     }
@@ -1039,7 +555,7 @@ public class MainActivity extends ComponentActivity {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                 camera.startIfReady();
             } else {
-                updateStatusUI("Camera denied. Scanning disabled.", "btnDisconnect");
+                updateStatusUI("Camera denied. Scanning disabled.", CORAL);
             }
             if (hasBluetoothPermission()) {
                 setupHidProfile();
@@ -1062,11 +578,10 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void showBluetoothOffMessage() {
-        updateStatusUI("Your Bluetooth is off. Turn it on to connect.", "btnDisconnect");
+        updateStatusUI("Your Bluetooth is off. Turn it on to connect.", CORAL);
         runOnUiThread(() -> {
-            deviceButton.setText("Bluetooth is off");
-            connectButton.setBackground(createCardDrawable(color("btnConnect"), 0, 10));
-            connectButton.setImageResource(R.drawable.ic_link);
+            deviceButton.setText(R.string.bluetooth_off);
+            showConnectionAction(false);
         });
         toast("Your Bluetooth is off. Turn it on to connect.");
     }
@@ -1121,7 +636,7 @@ public class MainActivity extends ComponentActivity {
                 if (registered) {
                     syncConnectionState();
                 } else {
-                    updateStatusUI("Scanner unregistered.", "btnDisconnect");
+                    updateStatusUI("Scanner unregistered.", CORAL);
                 }
             }
 
@@ -1133,9 +648,8 @@ public class MainActivity extends ComponentActivity {
                 } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                     // Instantly reset UI if Windows abruptly drops the connection
                     runOnUiThread(() -> {
-                        connectButton.setBackground(createCardDrawable(color("btnConnect"), 0, 10));
-                        connectButton.setImageResource(R.drawable.ic_link);
-                        updateStatusUI("Disconnected.", "btnDisconnect");
+                        showConnectionAction(false);
+                        updateStatusUI("Disconnected.", CORAL);
                     });
                 }
             }
@@ -1161,27 +675,27 @@ public class MainActivity extends ComponentActivity {
         }
 
         if (hidConnectedDevice != null) {
-            updateStatusUI("Disconnecting...", "pillDefault");
+            updateStatusUI("Disconnecting...", MUTED);
             hidDeviceProxy.disconnect(hidConnectedDevice);
         } else {
             if (selectedDevice == null) {
-                toast("Choose a paired configuration first.");
+                toast("Choose a paired device first.");
                 return;
             }
             prefs.edit().putString("last_device_mac", selectedDevice.getAddress()).apply();
 
-            updateStatusUI("Connecting HID Framework...", "pillDefault");
+            updateStatusUI("Connecting…", MUTED);
 
             // FIX: Catch Windows immediate security rejections
             boolean connectInitiated = hidDeviceProxy.connect(selectedDevice);
             if (!connectInitiated) {
-                updateStatusUI("Connection rejected.", "btnDisconnect");
+                updateStatusUI("Connection rejected.", CORAL);
 
                 new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                         .setTitle("Windows Blocked Connection")
                         .setMessage("Windows is blocking the keyboard profile because it cached your phone as a standard device.\n\nTo fix this:\n1. Go to Windows Bluetooth Settings.\n2. Remove/Unpair your phone.\n3. KEEP THIS APP OPEN so the scanner is running.\n4. Pair your phone again from Windows.")
                         .setPositiveButton("Got it", null)
-                        .show().getWindow().setBackgroundDrawable(createCardDrawable(color("card"), color("cardStroke"), 12));
+                        .show().getWindow().setBackgroundDrawable(ui.shape(PANEL, LINE, 24));
             }
         }
     }
@@ -1196,111 +710,25 @@ public class MainActivity extends ComponentActivity {
         Set<BluetoothDevice> bondedDevices = bluetoothAdapter.getBondedDevices();
         pairedDevices.addAll(bondedDevices);
 
-        LinearLayout dialogLayout = new LinearLayout(this);
-        dialogLayout.setOrientation(LinearLayout.VERTICAL);
-        dialogLayout.setPadding(dp(16), dp(16), dp(16), dp(16));
-        dialogLayout.setBackgroundColor(color("bg"));
-
-        // Custom Header with Close Button
-        LinearLayout headerRow = new LinearLayout(this);
-        headerRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams headerParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        headerParams.setMargins(0, 0, 0, dp(16));
-        headerRow.setLayoutParams(headerParams);
-
-        TextView titleTv = new TextView(this);
-        titleTv.setText("Select Host Target");
-        titleTv.setTextColor(Color.WHITE);
-        titleTv.setTextSize(18);
-        titleTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        headerRow.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        ImageButton closeBtn = new ImageButton(this);
-        closeBtn.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
-        closeBtn.setBackground(createCardDrawable(color("cardStroke"), 0, 20)); // Circular button background
-        closeBtn.setColorFilter(Color.WHITE);
-        closeBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        closeBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        headerRow.addView(closeBtn, new LinearLayout.LayoutParams(dp(36), dp(36)));
-
-        dialogLayout.addView(headerRow);
-
-        ScrollView scrollView = new ScrollView(this);
-        LinearLayout listLayout = new LinearLayout(this);
-        listLayout.setOrientation(LinearLayout.VERTICAL);
-
-        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setView(dialogLayout)
-                .show();
-
-        dialog.getWindow().setBackgroundDrawable(createCardDrawable(color("card"), color("cardStroke"), 12));
-        closeBtn.setOnClickListener(v -> dialog.dismiss());
-
+        ScannerUi.Sheet sheet = ui.new Sheet(R.string.devices);
+        Dialog dialog = sheet.dialog;
         if (pairedDevices.isEmpty()) {
-            LinearLayout emptyState = new LinearLayout(this);
-            emptyState.setOrientation(LinearLayout.VERTICAL);
-            emptyState.setGravity(Gravity.CENTER);
-            emptyState.setPadding(0, dp(32), 0, dp(32));
-
-            ImageView emptyIcon = new ImageView(this);
-            emptyIcon.setImageResource(R.drawable.ic_bluetooth);
-            emptyIcon.setColorFilter(color("textSub"));
-            LinearLayout.LayoutParams emptyIconParams = new LinearLayout.LayoutParams(dp(48), dp(48));
-            emptyIconParams.setMargins(0, 0, 0, dp(10));
-            emptyState.addView(emptyIcon, emptyIconParams);
-
-            TextView empty = new TextView(this);
-            empty.setText("No paired devices found.\nPair in Android Settings first.");
-            empty.setTextColor(color("textSub"));
-            empty.setGravity(Gravity.CENTER);
-            emptyState.addView(empty);
-
-            listLayout.addView(emptyState);
+            sheet.body.addView(ui.empty(R.drawable.ic_bluetooth, R.string.no_devices));
         } else {
             for (BluetoothDevice device : pairedDevices) {
                 String name = device.getName() == null ? "Unknown Machine" : device.getName();
                 String mac = device.getAddress();
 
-                // Custom Device Card
-                LinearLayout itemCard = new LinearLayout(this);
-                itemCard.setOrientation(LinearLayout.HORIZONTAL);
-                itemCard.setGravity(Gravity.CENTER_VERTICAL);
-                itemCard.setBackground(createCardDrawable(color("card"), color("cardStroke"), 12));
-                itemCard.setPadding(dp(16), dp(14), dp(16), dp(14));
-                LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                cardParams.setMargins(0, 0, 0, dp(8));
-                itemCard.setLayoutParams(cardParams);
-
-                // Bluetooth Icon
-                ImageView btIcon = new ImageView(this);
-                btIcon.setImageResource(R.drawable.ic_bluetooth);
-                btIcon.setColorFilter(color("accentIndigo"));
-                LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(26), dp(26));
-                iconParams.setMargins(0, 0, dp(16), 0);
-                itemCard.addView(btIcon, iconParams);
-
-                // Text Container (Name & MAC Address)
-                LinearLayout textContainer = new LinearLayout(this);
-                textContainer.setOrientation(LinearLayout.VERTICAL);
-
-                TextView nameTv = new TextView(this);
-                nameTv.setText(name);
-                nameTv.setTextColor(color("textMain"));
-                nameTv.setTextSize(15);
-                nameTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-                textContainer.addView(nameTv);
-
-                TextView macTv = new TextView(this);
-                macTv.setText(mac);
-                macTv.setTextColor(color("textSub"));
-                macTv.setTextSize(12);
-                macTv.setTypeface(android.graphics.Typeface.MONOSPACE);
-                textContainer.addView(macTv);
-
-                itemCard.addView(textContainer, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-                // Selection Logic
+                LinearLayout itemCard = ui.row();
+                itemCard.setBackground(ui.action(PANEL, 16));
+                ui.pad(itemCard, 12, 14);
+                itemCard.addView(ui.icon(R.drawable.ic_bluetooth, VIOLET), dp(26), dp(26));
+                ui.gap(itemCard, 12);
+                LinearLayout labels = ui.column();
+                labels.addView(ui.text(name, 16, TEXT, true));
+                labels.addView(ui.text(mac, 13, MUTED, false), ui.line(3));
+                itemCard.addView(labels, ui.grow());
+                itemCard.addView(ui.icon(R.drawable.ic_chevron, MUTED), dp(22), dp(22));
                 itemCard.setOnClickListener(v -> {
                     selectedDevice = device;
                     prefs.edit().putString("last_device_mac", selectedDevice.getAddress()).apply();
@@ -1308,12 +736,10 @@ public class MainActivity extends ComponentActivity {
                     dialog.dismiss();
                 });
 
-                listLayout.addView(itemCard);
+                sheet.body.addView(itemCard, ui.line(8));
             }
         }
-
-        scrollView.addView(listLayout);
-        dialogLayout.addView(scrollView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        sheet.show();
     }
 
     private void handleScan(String value) {
@@ -1434,9 +860,8 @@ public class MainActivity extends ComponentActivity {
         hidConnectedDevice = null;
         runOnUiThread(() -> {
             viewModel.clearPendingScans();
-            connectButton.setBackground(createCardDrawable(color("btnConnect"), 0, 10));
-            connectButton.setImageResource(R.drawable.ic_link); // Updated
-            updateStatusUI(CONNECTION_LOST_MESSAGE, "btnDisconnect");
+            showConnectionAction(false);
+            updateStatusUI(CONNECTION_LOST_MESSAGE, CORAL);
             toast("Bluetooth connection lost. Disconnect/reconnect Windows if needed.");
         });
         try {
@@ -1481,7 +906,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return ui.dp(value);
     }
 
     @Override
